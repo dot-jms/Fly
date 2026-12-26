@@ -27,7 +27,14 @@ small{color:#9aa}
 <p><small>Wiring: FlyWire v783, adult female (Dorkenwald et al. 2024; annotations Schlegel et al. 2024). Neuron model: Shiu et al. 2024. The body and the rules turning neuron activity into movement are made up for this toy.</small></p>
 </section>
 </main>
+<section>
+<h3 style="margin:0 0 6px">Math class</h3>
+<p><select id="qa"></select> + <select id="qb"></select> <button id="ask" disabled>Ask the fly</button></p>
+<p><b id="ans">It only knows addition, 0 to 9.</b></p>
+<p><small>Each number is how hard two senses get poked. A small trained add-on reads the answer from the other neurons; the fly's wiring never changes. In testing it got 79% of new sums exactly right (scrambled wiring: 39%). The same add-on reading just the two pokes got 88%, so the fly brain isn't actually helping.</small></p>
+</section>
 <script src="brain.js"></script>
+<script src="math.js"></script>
 <script>
 function makeBrain(meta, buf){
   const N=meta.N,E=meta.E;
@@ -78,6 +85,9 @@ function workerMain(){
   let B,G,meta;
   onmessage=e=>{const d=e.data;
     if(d.buf){meta=d.meta;G=meta.groups;B=makeBrain(meta,d.buf);postMessage({ready:1,pos:B.pos});return;}
+    if(d.ask){const [a,b]=d.ask,M=d.math,q=new Map();for(const i of G.sugar)q.set(i,20+15*a);for(const i of G.antenna)q.set(i,20+15*b);
+      B.reset();B.setDrive(q);const x=B.run(200);let y=M.mean;M.ids.forEach((n,k)=>y+=M.w[k]*(x.counts[n]-M.mu[k])/M.sd[k]);
+      const fired=x.fired.slice();B.reset();postMessage({answer:y,a,b,glow:fired});return;}
     const m=new Map();for(const k in d.drive)for(const i of G[k])m.set(i,d.drive[k]);
     B.setDrive(m);const t=performance.now();const r=B.run(10);
     const rates={};for(const k in G)rates[k]=G[k].reduce((a,i)=>a+r.counts[i],0)/G[k].length*100;
@@ -167,9 +177,13 @@ function drawBrain(){
   const meta=window.FLY_META;
   const w=new Worker(URL.createObjectURL(new Blob([makeBrain.toString()+';('+workerMain.toString()+')()'],{type:'text/javascript'})));
   let sent=0;
+  for(const id of ['qa','qb'])for(let i=0;i<10;i++)$(id).add(new Option(i,i));
+  $('ask').onclick=()=>{$('ans').textContent='Thinking…';w.postMessage({ask:[+$('qa').value,+$('qb').value],math:window.FLY_MATH});};
   const send=()=>{sent=performance.now();w.postMessage({drive:drives()});};
   w.onmessage=e=>{const d=e.data;
-    if(d.ready){initBrain(d.pos);send();return;}
+    if(d.ready){initBrain(d.pos);$('ask').disabled=false;send();return;}
+    if(d.answer!==undefined){for(const i of d.glow)glow.set(i,1);const g=Math.round(d.answer),right=g==d.a+d.b;
+      $('ans').textContent=`${d.a} + ${d.b} = ${g} ${right?'✅':'❌'}`+(window.FLY_MATH.unseen.includes(d.a*10+d.b)?' (it never practised this one)':' (it practised this one)');return;}
     for(const k in R){R[k]=R[k]*.8+d.rates[k]*.2;$('m_'+k).style.width=Math.min(100,R[k])+'%';$('v_'+k).textContent=Math.round(R[k])+' Hz';}
     for(const i of d.fired)glow.set(i,1);
     step(10);

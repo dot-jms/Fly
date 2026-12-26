@@ -4,6 +4,8 @@ A toy fruit fly run by a simulation of the whole adult fly brain (138,639 neuron
 
 **Play:** https://dot-jms.github.io/Fly/
 
+Math class: a small trained add-on reads addition answers from the neuron activity. The fly's wiring does not change, and the add-on does better reading the two inputs alone (88% vs 79% on unseen sums).
+
 The body, and the rules turning neuron activity into movement, are made up for this project.
 
 ## Credits and licenses
