@@ -49,46 +49,26 @@ small{color:#9aa}
 <script>
 function makeBrain(meta, buf){
   const N=meta.N,E=meta.E;
-  const off=new Uint32Array(buf,0,N+1);
+  const memory=new WebAssembly.Memory({initial:2});
+  const X=new WebAssembly.Instance(new WebAssembly.Module(Uint8Array.from(atob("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"),c=>c.charCodeAt(0))),{env:{memory}}).exports;
+  let top=X.__heap_base.value;
+  const ptr=[4*(N+1),4*E,2*E,4*N,4*N,N,N,N,2*N,4*19*N,4*19,4*N,4*N,4*N,4*N].map(s=>{top=(top+15)&~15;const p=top;top+=s;return p;});
+  memory.grow(Math.ceil(top/65536)-memory.buffer.byteLength/65536+1);
+  const M=memory.buffer,[pOff,pPost,pWt,,,,,,pCnt,,,,pFired,pDrv,pProb]=ptr;
+  const off=new Uint32Array(M,pOff,N+1);off.set(new Uint32Array(buf,0,N+1));
   let p=4*(N+1);
   const plane=()=>{const a=new Uint8Array(buf,p,E);p+=E;return a;};
   const d0=plane(),d1=plane(),d2=plane(),w0=plane(),w1=plane();
-  const post=new Uint32Array(E), wt=new Int16Array(E);
+  const post=new Uint32Array(M,pPost,E), wt=new Int16Array(M,pWt,E);
   for(let n=0;n<N;n++){let acc=0;for(let k=off[n];k<off[n+1];k++){acc+=d0[k]|(d1[k]<<8)|(d2[k]<<16);post[k]=acc;wt[k]=w0[k]|(w1[k]<<8);}}
   const pos=new Uint16Array(buf.slice(p,p+6*N));
   const DT=0.1, DELAY=18, RFC=22, EM=Math.exp(-DT/20), EG=Math.exp(-DT/5), K=(EM-EG)/3, W=0.275, TH=7;
-  const u=new Float32Array(N),g=new Float32Array(N),ref=new Uint8Array(N),on=new Uint8Array(N),inp=new Uint8Array(N);
-  const act=new Int32Array(N); let na=0;
-  const ring=Array.from({length:DELAY+1},()=>[]); let t=0;
-  let drive=new Map(); // neuron -> rate Hz
-  const counts=new Uint16Array(N); let fired=[];
-  const wake=i=>{if(!on[i]){on[i]=1;act[na++]=i;}};
+  X.init(N,...ptr);
+  const counts=new Uint16Array(M,pCnt,N),drv=new Uint32Array(M,pDrv,N),prob=new Float32Array(M,pProb,N),fl=new Uint32Array(M,pFired,N);
   return {N,pos,
-    setDrive(m){for(const i of drive.keys())inp[i]=0;drive=m;for(const i of m.keys())inp[i]=1;},
-    reset(){u.fill(0);g.fill(0);ref.fill(0);on.fill(0);na=0;ring.forEach(r=>r.length=0);},
-    run(ms){
-      for(const i of fired)counts[i]=0; fired=[];
-      const steps=Math.round(ms/DT); let total=0;
-      for(let s=0;s<steps;s++,t++){
-        const out=ring[(t+DELAY)%(DELAY+1)];
-        // deliver spikes sent DELAY steps ago
-        const due=ring[t%(DELAY+1)];
-        for(let a=0;a<due.length;a++){const n=due[a];for(let k=off[n],e=off[n+1];k<e;k++){const j=post[k];if(ref[j])continue;g[j]+=wt[k]*W;wake(j);}}
-        due.length=0;
-        for(const [i,r] of drive){if(Math.random()<r*DT/1000){u[i]+=68.75;wake(i);}}
-        let m=0;
-        for(let a=0;a<na;a++){
-          const i=act[a];
-          if(ref[i]>0){ref[i]--;act[m++]=i;continue;}
-          const gi=g[i];const ui=u[i]*EM+gi*K;u[i]=ui;g[i]=gi*EG;
-          if(ui>TH){u[i]=0;g[i]=0;ref[i]=inp[i]?0:RFC;out.push(i);if(!counts[i])fired.push(i);counts[i]++;total++;act[m++]=i;continue;}
-          if(ui<0.1&&ui>-0.1&&gi<0.1&&gi>-0.1){on[i]=0;u[i]=0;g[i]=0;continue;}
-          act[m++]=i;
-        }
-        na=m;
-      }
-      return {counts,fired,total};
-    }};
+    setDrive(m){X.set_old();let n=0;for(const [i,r] of m){drv[n]=i;prob[n]=r*DT/1000;n++;}X.set_drive(n);},
+    reset(){X.reset();},
+    run(ms){const total=X.run(Math.round(ms/DT),EM,EG,(EM-EG)/3);return {counts,fired:Array.from(fl.subarray(0,X.nfired())),total};}};
 }
 
 const $=id=>document.getElementById(id);
