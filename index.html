@@ -1,0 +1,185 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fly Brain</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#12141a;color:#e6e6e6;font:14px system-ui,sans-serif;padding:12px}
+main{max-width:1100px;margin:auto;display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
+canvas{width:100%;display:block;border-radius:10px;background:#1b1e27}
+h1{max-width:1100px;margin:0 auto 8px;font-size:20px}
+button{background:#2b303d;color:#eee;border:0;border-radius:6px;padding:8px 10px;margin:0 4px 6px 0;cursor:pointer}
+button.on{background:#e8a33d;color:#111}
+.r{display:grid;grid-template-columns:170px 1fr 50px;gap:8px;align-items:center;margin:3px 0}
+.b{height:8px;background:#262a35;border-radius:4px;overflow:hidden}.b i{display:block;height:100%;width:0;background:#7ddf92}
+small{color:#9aa}
+</style></head><body>
+<h1>Fly Brain <small id="st">loading the brain…</small></h1>
+<main>
+<section>
+<div id="tools"></div>
+<canvas id="world" width="560" height="460"></canvas>
+<p><b id="say">Pick something, then click the floor to drop it.</b></p>
+<label><input type="checkbox" id="urge" checked> Urge to explore (I pulse the walking neurons so it wanders)</label>
+<p><small>Zap neurons directly:</small><br><span id="zaps"></span></p>
+</section>
+<section>
+<canvas id="brain" width="560" height="320"></canvas>
+<p><small>Each dot is a neuron, seen from the front. Orange means it just fired.</small></p>
+<div id="meters"></div>
+<p><small>Wiring: FlyWire v783, adult female (Dorkenwald et al. 2024; annotations Schlegel et al. 2024). Neuron model: Shiu et al. 2024. The body and the rules turning neuron activity into movement are made up for this toy.</small></p>
+</section>
+</main>
+<script src="brain.js"></script>
+<script>
+function makeBrain(meta, buf){
+  const N=meta.N,E=meta.E;
+  const off=new Uint32Array(buf,0,N+1);
+  let p=4*(N+1);
+  const plane=()=>{const a=new Uint8Array(buf,p,E);p+=E;return a;};
+  const d0=plane(),d1=plane(),d2=plane(),w0=plane(),w1=plane();
+  const post=new Uint32Array(E), wt=new Int16Array(E);
+  for(let n=0;n<N;n++){let acc=0;for(let k=off[n];k<off[n+1];k++){acc+=d0[k]|(d1[k]<<8)|(d2[k]<<16);post[k]=acc;wt[k]=w0[k]|(w1[k]<<8);}}
+  const pos=new Uint16Array(buf.slice(p,p+6*N));
+  const DT=0.1, DELAY=18, RFC=22, EM=Math.exp(-DT/20), EG=Math.exp(-DT/5), K=(EM-EG)/3, W=0.275, TH=7;
+  const u=new Float32Array(N),g=new Float32Array(N),ref=new Uint8Array(N),on=new Uint8Array(N),inp=new Uint8Array(N);
+  const act=new Int32Array(N); let na=0;
+  const ring=Array.from({length:DELAY+1},()=>[]); let t=0;
+  let drive=new Map(); // neuron -> rate Hz
+  const counts=new Uint16Array(N); let fired=[];
+  const wake=i=>{if(!on[i]){on[i]=1;act[na++]=i;}};
+  return {N,pos,
+    setDrive(m){for(const i of drive.keys())inp[i]=0;drive=m;for(const i of m.keys())inp[i]=1;},
+    reset(){u.fill(0);g.fill(0);ref.fill(0);on.fill(0);na=0;ring.forEach(r=>r.length=0);},
+    run(ms){
+      for(const i of fired)counts[i]=0; fired=[];
+      const steps=Math.round(ms/DT); let total=0;
+      for(let s=0;s<steps;s++,t++){
+        const out=ring[(t+DELAY)%(DELAY+1)];
+        // deliver spikes sent DELAY steps ago
+        const due=ring[t%(DELAY+1)];
+        for(let a=0;a<due.length;a++){const n=due[a];for(let k=off[n],e=off[n+1];k<e;k++){const j=post[k];if(ref[j])continue;g[j]+=wt[k]*W;wake(j);}}
+        due.length=0;
+        for(const [i,r] of drive){if(Math.random()<r*DT/1000){u[i]+=68.75;wake(i);}}
+        let m=0;
+        for(let a=0;a<na;a++){
+          const i=act[a];
+          if(ref[i]>0){ref[i]--;act[m++]=i;continue;}
+          const gi=g[i];const ui=u[i]*EM+gi*K;u[i]=ui;g[i]=gi*EG;
+          if(ui>TH){u[i]=0;g[i]=0;ref[i]=inp[i]?0:RFC;out.push(i);if(!counts[i])fired.push(i);counts[i]++;total++;act[m++]=i;continue;}
+          if(ui<0.1&&ui>-0.1&&gi<0.1&&gi>-0.1){on[i]=0;u[i]=0;g[i]=0;continue;}
+          act[m++]=i;
+        }
+        na=m;
+      }
+      return {counts,fired,total};
+    }};
+}
+
+const $=id=>document.getElementById(id);
+function workerMain(){
+  let B,G,meta;
+  onmessage=e=>{const d=e.data;
+    if(d.buf){meta=d.meta;G=meta.groups;B=makeBrain(meta,d.buf);postMessage({ready:1,pos:B.pos});return;}
+    const m=new Map();for(const k in d.drive)for(const i of G[k])m.set(i,d.drive[k]);
+    B.setDrive(m);const t=performance.now();const r=B.run(10);
+    const rates={};for(const k in G)rates[k]=G[k].reduce((a,i)=>a+r.counts[i],0)/G[k].length*100;
+    postMessage({rates,fired:r.fired,total:r.total,cost:performance.now()-t});
+  };
+}
+const W=$('world').getContext('2d'),Bc=$('brain').getContext('2d');
+const items=[],fly={x:280,y:230,a:-1.5,dust:0,jump:0,phase:0};
+const zap={},R={};let tool='sugar',shadow=0,urgeT=0,urgeTurn=null,simMs=0,speed=1;
+const COL={sugar:'#f4f1e8',water:'#5bb8f0',bitter:'#9b59b6'};
+const tools={sugar:'🍬 Sugar',water:'💧 Water',bitter:'☠️ Bitter'};
+for(const k in tools){const b=document.createElement('button');b.textContent=tools[k];b.onclick=()=>{tool=k;[...$('tools').querySelectorAll('[data-t]')].forEach(x=>x.classList.toggle('on',x.dataset.t==k));};b.dataset.t=k;if(k==tool)b.className='on';$('tools').append(b);}
+function btn(where,label,fn){const b=document.createElement('button');b.textContent=label;b.onclick=fn;$(where).append(b);}
+btn('tools','✨ Dust its antennae',()=>fly.dust=1);
+btn('tools','🫲 Swat (looming shadow)',()=>shadow=250);
+btn('tools','Clear',()=>{items.length=0;fly.dust=0;});
+for(const [k,l] of [['walk','Forward'],['back','Backward'],['turnL','Turn left'],['turnR','Turn right'],['escape','Escape']])btn('zaps',l,()=>zap[k]=k=='escape'?60:600);
+$('world').onclick=e=>{const r=e.target.getBoundingClientRect();items.push({k:tool,x:(e.clientX-r.left)*560/r.width,y:(e.clientY-r.top)*460/r.height,n:1});};
+const METERS={sugar:'Sense: sugar',water:'Sense: water',bitter:'Sense: bitter',antenna:'Sense: antenna touch',looming:'Sense: looming',mn9:'Output: feeding (MN9)',adn1:'Output: grooming (aDN1)',escape:'Output: escape (giant fiber)',walk:'Output: walking',back:'Output: backing up',turnL:'Output: turn left',turnR:'Output: turn right'};
+for(const k in METERS){$('meters').insertAdjacentHTML('beforeend',`<div class="r"><span>${METERS[k]}</span><div class="b"><i id="m_${k}"></i></div><small id="v_${k}">0</small></div>`);R[k]=0;}
+function drives(){
+  const d={},mx=fly.x+Math.cos(fly.a)*24,my=fly.y+Math.sin(fly.a)*24;
+  for(const it of items)if(Math.hypot(it.x-mx,it.y-my)<26)d[it.k]=150;
+  if(fly.dust>0)d.antenna=150;
+  if(shadow>0)d.looming=100;
+  if($('urge').checked){
+    urgeT-=10;if(urgeT<0){urgeT=300+Math.random()*500;urgeTurn=Math.random()<.5?['turnL','turnR'][Math.random()*2|0]:null;}
+    if(!d.sugar&&!d.water&&fly.dust<=0){d.walk=80;if(urgeTurn)d[urgeTurn]=40;
+      if(fly.x<50||fly.x>510||fly.y<50||fly.y>410){const to=Math.atan2(230-fly.y,280-fly.x);const diff=Math.atan2(Math.sin(to-fly.a),Math.cos(to-fly.a));delete d.turnL;delete d.turnR;if(Math.abs(diff)>.5)d[diff>0?'turnR':'turnL']=100;}}
+  }
+  for(const k in zap)if(zap[k]>0)d[k]=150;
+  return d;
+}
+function step(dt){
+  for(const k in zap)zap[k]-=dt;shadow-=dt;
+  let say='Standing around.';
+  const s=dt/1000,eat=R.mn9>15,groom=R.adn1>5;
+  if(R.escape>20&&fly.jump<=0){fly.jump=300;fly.a+=Math.PI+(Math.random()-.5);}
+  let v=0;
+  if(fly.jump>0){fly.jump-=dt;v=400;say='Escaping!';}
+  else if(groom){fly.dust-=s*.7;say='Grooming its antennae.';}
+  else if(eat){say='Sticking its mouth out to feed.';for(const it of items){if(it.k!='bitter'&&Math.hypot(it.x-fly.x,it.y-fly.y)<55)it.n-=s*.5;}}
+  else{
+    v=Math.min(R.walk,80)*1.2-Math.min(R.back,80)*.8;
+    fly.a+=(Math.min(R.turnR,100)-Math.min(R.turnL,100))*.04*s;
+    if(v>5)say='Walking.';else if(v<-5)say='Backing up.';
+    if(R.bitter>10)say='Tasting something bitter. Not feeding.';
+  }
+  fly.x=Math.max(20,Math.min(540,fly.x+Math.cos(fly.a)*v*s));fly.y=Math.max(20,Math.min(440,fly.y+Math.sin(fly.a)*v*s));
+  fly.phase+=Math.abs(v)*s*.3+(groom?s*40:0);
+  for(let i=items.length-1;i>=0;i--)if(items[i].n<=0)items.splice(i,1);
+  $('say').textContent=say;fly.eat=eat&&!groom;fly.groom=groom;
+}
+function drawWorld(){
+  W.clearRect(0,0,560,460);
+  for(const it of items){W.fillStyle=COL[it.k];W.beginPath();W.arc(it.x,it.y,6+10*it.n,0,7);W.fill();}
+  W.save();W.translate(fly.x,fly.y);W.rotate(fly.a);if(fly.jump>0)W.scale(1.3,1.3);
+  W.strokeStyle='#b08a5a';W.lineWidth=2;
+  for(let i=0;i<6;i++){const side=i<3?-1:1,j=i%3,sw=Math.sin(fly.phase+(i%2)*3.14)*5;W.beginPath();W.moveTo(6-j*7,side*6);
+    if(fly.groom&&j==0){W.lineTo(20,side*10);W.lineTo(25,side*(4+3*Math.sin(fly.phase)));}else{W.lineTo(10-j*10+sw,side*16);W.lineTo(14-j*14+sw,side*23);}W.stroke();}
+  const oval=(x,y,a,b,c,rot=0)=>{W.fillStyle=c;W.beginPath();W.ellipse(x,y,a,b,rot,0,7);W.fill();};
+  oval(-14,0,13,8,'#8a6436');oval(0,0,10,8,'#b4854a');oval(13,0,7,8,'#c4975a');
+  oval(15,-5,4,4,'#c0392b');oval(15,5,4,4,'#c0392b');
+  oval(-13,-8,17,5,'rgba(200,220,255,.35)',.25);oval(-13,8,17,5,'rgba(200,220,255,.35)',-.25);
+  if(fly.eat){W.strokeStyle='#c4975a';W.lineWidth=4;W.beginPath();W.moveTo(19,0);W.lineTo(29,0);W.stroke();}
+  if(fly.dust>0)for(let i=0;i<8;i++)oval(18+Math.cos(i*2.4)*6,Math.sin(i*1.7)*9,1.5,1.5,'#ddd');
+  W.restore();
+  if(shadow>0){W.fillStyle='rgba(0,0,0,.5)';W.beginPath();W.arc(fly.x,fly.y,40+(250-shadow)*.5,0,7);W.fill();}
+}
+let XY,base,glow=new Map();
+function initBrain(pos){
+  const n=pos.length/3;let x0=1e9,x1=0,y0=1e9,y1=0;
+  for(let i=0;i<n;i++){const x=pos[3*i],y=pos[3*i+1];x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);}
+  const s=Math.min(540/(x1-x0),300/(y1-y0));XY=new Float32Array(2*n);
+  base=document.createElement('canvas');base.width=560;base.height=320;const c=base.getContext('2d');c.fillStyle='rgba(120,150,210,.18)';
+  for(let i=0;i<n;i++){const x=280+(pos[3*i]-(x0+x1)/2)*s,y=160+(pos[3*i+1]-(y0+y1)/2)*s;XY[2*i]=x;XY[2*i+1]=y;c.fillRect(x,y,1,1);}
+}
+function drawBrain(){
+  if(!base)return;Bc.clearRect(0,0,560,320);Bc.drawImage(base,0,0);Bc.fillStyle='#ffab3d';
+  for(const [i,a] of glow){Bc.globalAlpha=a;Bc.fillRect(XY[2*i]-1,XY[2*i+1]-1,3,3);if(a<.15)glow.delete(i);else glow.set(i,a*.8);}
+  Bc.globalAlpha=1;
+}
+(async()=>{
+  if(!window.FLY_B64){$('st').textContent='brain.js is missing. Unzip the folder first and keep both files together.';return;}
+  const bin=atob(window.FLY_B64),bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);window.FLY_B64=null;
+  const buf=await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+  const meta=window.FLY_META;
+  const w=new Worker(URL.createObjectURL(new Blob([makeBrain.toString()+';('+workerMain.toString()+')()'],{type:'text/javascript'})));
+  let sent=0;
+  const send=()=>{sent=performance.now();w.postMessage({drive:drives()});};
+  w.onmessage=e=>{const d=e.data;
+    if(d.ready){initBrain(d.pos);send();return;}
+    for(const k in R){R[k]=R[k]*.8+d.rates[k]*.2;$('m_'+k).style.width=Math.min(100,R[k])+'%';$('v_'+k).textContent=Math.round(R[k])+' Hz';}
+    for(const i of d.fired)glow.set(i,1);
+    step(10);
+    const wait=Math.max(0,16-(performance.now()-sent));
+    speed=speed*.95+.05*10/Math.max(16,d.cost);
+    $('st').textContent=`${meta.N.toLocaleString()} neurons, ${meta.E.toLocaleString()} connections · running at ${speed.toFixed(2)}× real time`;
+    setTimeout(send,wait);
+  };
+  w.onerror=e=>$('st').textContent='Brain crashed: '+e.message;
+  w.postMessage({buf,meta},[buf]);
+  (function frame(){drawWorld();drawBrain();requestAnimationFrame(frame);})();
+})().catch(e=>$('st').textContent='Could not load the brain: '+e.message);
+</script></body></html>
