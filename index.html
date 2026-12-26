@@ -29,12 +29,14 @@ small{color:#9aa}
 </main>
 <section>
 <h3 style="margin:0 0 6px">Math class</h3>
+<p><button id="drill" disabled>▶ Drill it</button><button id="quiz" disabled>Pop quiz</button><button id="wipe">Wipe memory</button></p>
 <p><select id="qa"></select> + <select id="qb"></select> <button id="ask" disabled>Ask the fly</button></p>
-<p><b id="ans">It only knows addition, 0 to 9.</b></p>
-<p><small>Each number is how hard two senses get poked. A small trained add-on reads the answer from the other neurons; the fly's wiring never changes. In testing it got 79% of new sums exactly right (scrambled wiring: 39%). The same add-on reading just the two pokes got 88%, so the fly brain isn't actually helping.</small></p>
+<p><b id="ans">It knows nothing yet. Hit Drill it.</b></p>
+<p id="score"></p>
+<canvas id="curve" width="560" height="140"></canvas>
+<p><small>It starts from zero. After each practice sum it sees the right answer, nudges a small add-on that reads its neurons, and revises old homework. The fly's own wiring never changes. 30 sums are kept back for the pop quiz. The graph shows how many of the last 50 practice guesses were right. Progress is saved in this browser.</small></p>
 </section>
 <script src="brain.js"></script>
-<script src="math.js"></script>
 <script>
 function makeBrain(meta, buf){
   const N=meta.N,E=meta.E;
@@ -85,9 +87,10 @@ function workerMain(){
   let B,G,meta;
   onmessage=e=>{const d=e.data;
     if(d.buf){meta=d.meta;G=meta.groups;B=makeBrain(meta,d.buf);postMessage({ready:1,pos:B.pos});return;}
-    if(d.ask){const [a,b]=d.ask,M=d.math,q=new Map();for(const i of G.sugar)q.set(i,20+15*a);for(const i of G.antenna)q.set(i,20+15*b);
-      B.reset();B.setDrive(q);const x=B.run(200);let y=M.mean;M.ids.forEach((n,k)=>y+=M.w[k]*(x.counts[n]-M.mu[k])/M.sd[k]);
-      const fired=x.fired.slice();B.reset();postMessage({answer:y,a,b,glow:fired});return;}
+    if(d.ask){const [a,b]=d.ask,q=new Map();for(const i of G.sugar)q.set(i,20+15*a);for(const i of G.antenna)q.set(i,20+15*b);
+      B.reset();B.setDrive(q);const x=B.run(200),skip=new Set([...G.sugar,...G.antenna]);
+      const f=x.fired.filter(i=>!skip.has(i)).map(i=>[i,x.counts[i]/10]);f.push(['bias',3]);
+      const fired=x.fired.slice();B.reset();postMessage({f,a,b,why:d.why,glow:fired});return;}
     const m=new Map();for(const k in d.drive)for(const i of G[k])m.set(i,d.drive[k]);
     B.setDrive(m);const t=performance.now();const r=B.run(10);
     const rates={};for(const k in G)rates[k]=G[k].reduce((a,i)=>a+r.counts[i],0)/G[k].length*100;
@@ -177,13 +180,43 @@ function drawBrain(){
   const meta=window.FLY_META;
   const w=new Worker(URL.createObjectURL(new Blob([makeBrain.toString()+';('+workerMain.toString()+')()'],{type:'text/javascript'})));
   let sent=0;
+  const UNSEEN=[4, 5, 8, 9, 10, 11, 13, 16, 19, 20, 22, 23, 27, 36, 37, 44, 50, 52, 71, 72, 75, 81, 82, 83, 85, 90, 93, 94, 97, 98],PRAC=[...Array(100).keys()].filter(q=>!UNSEEN.includes(q)),KEY='flyMathV1';
+  let S={w:{},n:0,last:[],curve:[]};try{S=Object.assign(S,JSON.parse(localStorage.getItem(KEY))||{});}catch(e){}
+  let mem=[],drilling=false,quiz=null,busy=false;
+  const out=f=>f.reduce((s,[k,v])=>s+(S.w[k]||0)*v,0);
+  const nudge=(f,t)=>{const e=t-out(f),n=1+f.reduce((s,[,v])=>s+v*v,0);for(const [k,v] of f)S.w[k]=(S.w[k]||0)+.5*e*v/n;};
+  const ask=(q,why)=>{busy=true;lock();w.postMessage({ask:[q/10|0,q%10],why});};
+  const lock=()=>{$('ask').disabled=$('quiz').disabled=busy||drilling||!!quiz;$('drill').disabled=!!quiz;$('drill').textContent=drilling?'⏸ Pause':'▶ Drill it';};
+  const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){}};
+  function show(){
+    const pc=S.last.length?Math.round(100*S.last.reduce((a,b)=>a+b,0)/S.last.length):0;
+    $('score').textContent=`Practice sums: ${S.n} · recent score: ${pc}%`;
+    const c=$('curve').getContext('2d');c.clearRect(0,0,560,140);c.fillStyle='#9aa';c.fillText('100%',4,12);c.fillText('0%',4,136);
+    c.strokeStyle='#7ddf92';c.lineWidth=2;c.beginPath();S.curve.forEach((v,i)=>{const x=36+i*520/Math.max(20,S.curve.length-1),y=132-v*1.24;i?c.lineTo(x,y):c.moveTo(x,y);});c.stroke();
+  }
+  function school(d){
+    busy=false;for(const i of d.glow)glow.set(i,1);
+    const q=d.a*10+d.b,t=d.a+d.b,g=Math.round(out(d.f)),ok=g==t,unseen=UNSEEN.includes(q);
+    $('ans').textContent=`${d.a} + ${d.b} = ${g} ${ok?'✅':'❌ it was '+t}`;
+    if(d.why=='quiz'){if(!quiz)return;quiz.n++;quiz.ok+=ok;
+      if(quiz.left.length)ask(quiz.left.pop(),'quiz');else{$('ans').textContent=`Pop quiz: ${quiz.ok} of ${quiz.n} right on sums it never practised.`;quiz=null;lock();}return;}
+    if(!unseen){nudge(d.f,t);mem.push([d.f,t]);if(mem.length>300)mem.shift();
+      for(let i=0;i<100;i++){const [f,s]=mem[Math.random()*mem.length|0];nudge(f,s);}
+      S.n++;S.last.push(+ok);if(S.last.length>50)S.last.shift();
+      if(S.n%10==0)S.curve.push(100*S.last.reduce((a,b)=>a+b,0)/S.last.length);save();show();}
+    else $('ans').textContent+=' (quiz sum, so no learning from it)';
+    if(drilling)ask(PRAC[Math.random()*PRAC.length|0],'drill');else lock();
+  }
   for(const id of ['qa','qb'])for(let i=0;i<10;i++)$(id).add(new Option(i,i));
-  $('ask').onclick=()=>{$('ans').textContent='Thinking…';w.postMessage({ask:[+$('qa').value,+$('qb').value],math:window.FLY_MATH});};
+  $('ask').onclick=()=>{$('ans').textContent='Thinking…';ask(+$('qa').value*10+ +$('qb').value,'ask');};
+  $('drill').onclick=()=>{drilling=!drilling;if(drilling&&!busy)ask(PRAC[Math.random()*PRAC.length|0],'drill');else lock();};
+  $('quiz').onclick=()=>{quiz={left:[...UNSEEN],n:0,ok:0};ask(quiz.left.pop(),'quiz');};
+  $('wipe').onclick=()=>{S={w:{},n:0,last:[],curve:[]};mem=[];drilling=false;quiz=null;try{localStorage.removeItem(KEY);}catch(e){}$('ans').textContent='Memory wiped. It knows nothing again.';show();lock();};
+  show();
   const send=()=>{sent=performance.now();w.postMessage({drive:drives()});};
   w.onmessage=e=>{const d=e.data;
-    if(d.ready){initBrain(d.pos);$('ask').disabled=false;send();return;}
-    if(d.answer!==undefined){for(const i of d.glow)glow.set(i,1);const g=Math.round(d.answer),right=g==d.a+d.b;
-      $('ans').textContent=`${d.a} + ${d.b} = ${g} ${right?'✅':'❌'}`+(window.FLY_MATH.unseen.includes(d.a*10+d.b)?' (it never practised this one)':' (it practised this one)');return;}
+    if(d.ready){initBrain(d.pos);lock();send();return;}
+    if(d.f){school(d);return;}
     for(const k in R){R[k]=R[k]*.8+d.rates[k]*.2;$('m_'+k).style.width=Math.min(100,R[k])+'%';$('v_'+k).textContent=Math.round(R[k])+' Hz';}
     for(const i of d.fired)glow.set(i,1);
     step(10);
